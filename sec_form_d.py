@@ -44,11 +44,14 @@ from datetime import date, datetime, timedelta, timezone
 
 import requests
 
-# The SEC requires a descriptive User-Agent naming the requester. Override via
-# env so a fork does not impersonate this one.
-SEC_USER_AGENT = os.getenv(
-    "SEC_USER_AGENT",
-    "gtm-funding-tracker/1.0 (github.com/sujuj07/gtm-funding-tracker)",
+# SEC's access policy requires a User-Agent that declares who is calling AND a
+# contact email; requests without one are refused with 403. The first run shipped
+# without an email and every index fetch failed silently, so the contact address
+# is now explicit and its absence is reported rather than guessed at.
+SEC_CONTACT_EMAIL = os.getenv("SEC_CONTACT_EMAIL", "").strip()
+SEC_USER_AGENT = os.getenv("SEC_USER_AGENT", "").strip() or (
+    f"gtm-funding-tracker/1.0 ({SEC_CONTACT_EMAIL})" if SEC_CONTACT_EMAIL
+    else "gtm-funding-tracker/1.0 (contact email not configured)"
 )
 SEC_BASE = "https://www.sec.gov"
 TIMEOUT = (5, 25)
@@ -92,17 +95,37 @@ def _strip_namespaces(root: ET.Element) -> ET.Element:
     return root
 
 
-def _get(url: str) -> str | None:
-    """Single GET against the SEC with the required headers. None on any failure."""
+def _get(url: str, *, quiet_404: bool = False) -> str | None:
+    """Single GET against the SEC with the required headers. None on any failure.
+
+    Failures are logged rather than swallowed. The first production run returned
+    zero filings with no indication why, which cost a full run to diagnose -- a
+    silent except is a bad trade for a source that can fail for mundane reasons
+    (403 on a missing contact email, 404 on a market holiday).
+
+    ``quiet_404`` suppresses the log line for daily indexes, which legitimately
+    404 on weekends and holidays.
+    """
+    name = url.rsplit("/", 1)[-1]
     try:
         response = requests.get(
             url, timeout=TIMEOUT,
-            headers={"User-Agent": SEC_USER_AGENT, "Accept-Encoding": "gzip, deflate"},
+            headers={"User-Agent": SEC_USER_AGENT, "Accept-Encoding": "gzip, deflate",
+                     "Host": "www.sec.gov"},
         )
-        if response.status_code != 200:
-            return None
-        return response.text
-    except Exception:
+        if response.status_code == 200:
+            return response.text
+        if response.status_code == 403:
+            print(f"  [sec] 403 refused for {name}. SEC requires a User-Agent with a "
+                  f"contact email; set the SEC_CONTACT_EMAIL secret. Sent: {SEC_USER_AGENT!r}")
+        elif response.status_code == 404:
+            if not quiet_404:
+                print(f"  [sec] 404 not found: {name}")
+        else:
+            print(f"  [sec] HTTP {response.status_code} for {name}")
+        return None
+    except Exception as exc:
+        print(f"  [sec] request failed for {name}: {type(exc).__name__}: {exc}")
         return None
     finally:
         time.sleep(REQUEST_DELAY)
@@ -286,13 +309,19 @@ def fetch_form_d_rows(max_filings: int = MAX_FILINGS_PER_RUN,
     """
     rows: list[dict] = []
     seen_companies: set[str] = set()
+    indexes_read = 0
+    if not SEC_CONTACT_EMAIL:
+        print("  [sec] SEC_CONTACT_EMAIL is not set. SEC refuses requests without a "
+              "contact address in the User-Agent, so this source will return nothing "
+              "until the secret is configured.")
 
     for index_url in daily_index_urls(lookback_days):
         if len(rows) >= max_filings:
             break
-        index_text = _get(index_url)
+        index_text = _get(index_url, quiet_404=True)
         if not index_text:
             continue                      # weekend, holiday, or not yet published
+        indexes_read += 1
         entries = parse_form_d_entries(index_text)
         print(f"  [sec] {index_url.rsplit('/', 1)[-1]}: {len(entries)} Form D filing(s)")
 
@@ -323,6 +352,9 @@ def fetch_form_d_rows(max_filings: int = MAX_FILINGS_PER_RUN,
             clean["_publisher"] = "SEC EDGAR (Form D)"
             rows.append(clean)
 
+    if indexes_read == 0:
+        print("  [sec] no daily index could be read -- see the errors above. "
+              "Form D contributed nothing this run.")
     return rows
 
 

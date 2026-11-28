@@ -37,4 +37,5 @@ jobs:
           WEBHOOK_TOKEN: ${{ secrets.WEBHOOK_TOKEN }}
           DEFILLAMA_API_KEY: ${{ secrets.DEFILLAMA_API_KEY }}
           MAX_ITEMS_PER_RUN: "25"
+          SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL }}
         run: python main.py
