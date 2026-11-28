@@ -53,6 +53,11 @@ NEW_COMPANY_YEARS = 3
 
 TIER_BOUNDS = ((16, "A"), (12, "B"), (8, "C"))
 
+# Acquisitions, exec changes and the like are not outreach targets. A newly
+# incorporated company IS kept, because "is this a new company" is a signal worth
+# seeing -- it just scores low on its own, having no raise behind it.
+SCORABLE_EVENT_TYPES = ("Funding round", "Debt", "Company formation/incorporation", "")
+
 
 def _days_since(value: str) -> int | None:
     text = (value or "").strip()[:10]
@@ -63,6 +68,16 @@ def _days_since(value: str) -> int | None:
     except ValueError:
         return None
     return (datetime.now(timezone.utc).date() - when).days
+
+
+def is_fresh_event(event_date: str, max_age_days: int) -> bool:
+    """True when the event is recent enough to act on.
+
+    An undated or unparseable event is *not* treated as fresh. Enrichment spends
+    money, so an unknown date must fail closed.
+    """
+    age = _days_since(event_date)
+    return age is not None and 0 <= age <= max_age_days
 
 
 def tier_for(score: int) -> str:
@@ -83,6 +98,7 @@ def score_row(
     team_size: int | None = None,
     founded_year: int | None = None,
     named_contacts: int = 0,
+    commercial_team: str = "unknown",
 ) -> tuple[int, str, str]:
     """Score one row.
 
@@ -94,11 +110,7 @@ def score_row(
     score = 0
     tags: list[str] = []
 
-    # Acquisitions, exec changes and the like are not outreach targets. A newly
-    # incorporated company IS kept, because "is this a new company" is a signal
-    # worth seeing -- it just scores low on its own, having no raise behind it.
-    SCORABLE = ("Funding round", "Debt", "Company formation/incorporation", "")
-    if event_type and event_type not in SCORABLE:
+    if event_type and event_type not in SCORABLE_EVENT_TYPES:
         return 0, "D", "NOT-A-FUNDING-EVENT"
 
     # --- team size: the signal that matters most, when the source states it ---
@@ -114,6 +126,19 @@ def score_row(
             tags.append(f"LARGE-ORG({team_size})")
         else:
             tags.append(f"team {team_size}")
+
+    # --- commercial team gap: the most direct evidence available ---
+    # Every other signal here infers "they probably need a revenue person" from
+    # stage and size. This one observes it: a funded company with engineers and
+    # nobody in sales, marketing or BD has the opening, not a proxy for it.
+    # Only ever "none" or "present" when the department data was populated enough
+    # to believe; see apollo_enrich._commercial_team_state.
+    if commercial_team == "none":
+        score += 6
+        tags.append("NO-COMMERCIAL-TEAM")
+    elif commercial_team == "present":
+        score -= 2
+        tags.append("HAS-COMMERCIAL")
 
     # --- new company ---
     this_year = datetime.now(timezone.utc).year
@@ -207,5 +232,6 @@ def score_clean_row(clean: dict, fallback_date: str = "") -> tuple[int, str]:
         team_size=clean.get("team_size"),
         founded_year=clean.get("founded_year"),
         named_contacts=len(clean.get("founders") or []),
+        commercial_team=clean.get("commercial_team") or "unknown",
     )
     return score, f"[{tier}] {why}" if why else f"[{tier}]"

@@ -28,6 +28,7 @@ jobs:
           python tests/test_validate.py
           python tests/test_scoring.py
           python tests/test_sec_form_d.py
+          python tests/test_apollo_enrich.py
       - name: Run funding intelligence
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
@@ -38,4 +39,5 @@ jobs:
           DEFILLAMA_API_KEY: ${{ secrets.DEFILLAMA_API_KEY }}
           MAX_ITEMS_PER_RUN: "25"
           SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL }}
+          APOLLO_API_KEY: ${{ secrets.APOLLO_API_KEY }}
         run: python main.py

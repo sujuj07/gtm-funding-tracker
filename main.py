@@ -9,6 +9,7 @@ from tracker_common import (
     fetch_rss_feed, funding_event_key, groq_client, norm_company, parse_event_date, post_rows,
     published_timestamp, webhook_get, excluded_nft_or_meme,
 )
+from apollo_enrich import APOLLO_API_KEY, ApolloBudget, enrich_clean, is_enrichment_candidate
 from scoring import score_clean_row
 from sec_form_d import fetch_form_d_rows
 from validate import is_usable, validate_extraction
@@ -225,6 +226,9 @@ def main():
           f"({max(1, MAX_ITEMS_PER_RUN // 4)} slot(s) reserved for the oldest backlog)")
 
     client = groq_client()
+    # One budget per run. It asks Apollo for the live balance before each spend,
+    # which is the only gate that works on an ephemeral runner with no ledger.
+    apollo = ApolloBudget()
     pending, processed = [], []
     # Seeded from what the sheet already has, then shared by BOTH source paths so a
     # news article and a Form D filing for the same company+month cannot both land
@@ -287,6 +291,18 @@ def main():
             key = funding_event_key(clean["company"], date, ev_type)
             seen_keys.add(key)
 
+            # Buy headcount for the rows worth buying it for, BEFORE scoring, so
+            # the row is written once with its real score instead of being written
+            # low and corrected by a second pass.
+            eligible, skip_reason = is_enrichment_candidate(clean, fallback_date=date)
+            if eligible:
+                enrich_clean(clean, apollo)
+            elif skip_reason and APOLLO_API_KEY and not apollo.exhausted:
+                # Only worth logging when enrichment is actually configured;
+                # otherwise it is one misleading line per row about a feature
+                # that is switched off.
+                print(f"  [apollo] skipped: {skip_reason}")
+
             # Notes carries the evidence note, any hiring prose that was moved out of
             # the enum column, and the validation problems -- so a bad extraction is
             # visible in the sheet instead of silent, and the model's failure rate is
@@ -310,7 +326,8 @@ def main():
             flush()
         time.sleep(MIN_DELAY)
     flush()
-    print(f"Completed. Rows appended: {total_saved}; existing events enriched: {total_updated}")
+    print(f"Completed. Rows appended: {total_saved}; existing events enriched: {total_updated}; "
+          f"Apollo credits spent: {apollo.spent}")
 
 
 if __name__ == "__main__":
