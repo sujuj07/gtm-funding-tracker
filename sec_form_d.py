@@ -193,11 +193,18 @@ def parse_form_d_entries(index_text: str) -> list[dict]:
 def primary_doc_url(cik: str, txt_path: str) -> str:
     """Derive the structured XML URL from the submission text path.
 
-    edgar/data/1234567/000123456726000123.txt
+    edgar/data/1234567/0001234567-26-000123.txt
       -> /Archives/edgar/data/1234567/000123456726000123/primary_doc.xml
+
+    The dashes matter. EDGAR names the submission file with the punctuated
+    accession number but names the *directory* with the dashless form. Keeping
+    the dashes produces a path that does not exist, and EDGAR's CDN answers an
+    unrecognised path with 403 Access Denied rather than 404 -- which reads
+    exactly like the missing-contact-email rejection and cost two runs to tell
+    apart.
     """
     accession = txt_path.rsplit("/", 1)[-1].removesuffix(".txt")
-    return f"{SEC_BASE}/Archives/edgar/data/{cik}/{accession}/primary_doc.xml"
+    return f"{SEC_BASE}/Archives/edgar/data/{cik}/{accession.replace('-', '')}/primary_doc.xml"
 
 
 def _parse_amount(raw: str) -> float | None:

@@ -119,6 +119,18 @@ def test_a_form_d_row_scores_without_stage_or_b2b():
     assert "$1-40M" in why
 
 
+def test_accession_dashes_are_stripped_from_the_directory_path():
+    """EDGAR names the submission file with the punctuated accession number but
+    names the directory with the dashless form. Keeping the dashes yields a path
+    that does not exist, and EDGAR's CDN answers an unrecognised path with 403
+    Access Denied rather than 404 -- indistinguishable from the rejection you get
+    for a missing contact email, which is what made this cost two runs to find."""
+    built = sec.primary_doc_url("2013383", "edgar/data/2013383/0002013383-24-000001.txt")
+    assert built == ("https://www.sec.gov/Archives/edgar/data/2013383/"
+                     "000201338324000001/primary_doc.xml"), built
+    assert "-" not in built.rsplit("/", 2)[1], built
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):
