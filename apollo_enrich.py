@@ -50,6 +50,7 @@ from urllib.parse import urlsplit
 
 import requests
 
+from domain_resolve import names_match, resolve_domain
 from scoring import AMOUNT_CEILING, SCORABLE_EVENT_TYPES, STAGE_POINTS, is_fresh_event
 
 APOLLO_API_KEY = os.getenv("APOLLO_API_KEY", "").strip()
@@ -286,8 +287,8 @@ def is_enrichment_candidate(clean: dict, fallback_date: str = "") -> tuple[bool,
         # The article stated headcount. First-party beats a third-party estimate,
         # and there is nothing left to buy.
         return False, "headcount already stated by the source"
-    if not domain_from_website(clean.get("website", "")):
-        return False, "no usable domain"
+    if not clean.get("company"):
+        return False, "no company name"
     if not is_fresh_event(clean.get("event_date") or fallback_date, APOLLO_ENRICH_MAX_AGE_DAYS):
         return False, f"event older than {APOLLO_ENRICH_MAX_AGE_DAYS} days"
     if STAGE_POINTS.get(clean.get("stage") or "", 1) < 4:
@@ -305,9 +306,20 @@ def enrich_clean(clean: dict, budget: ApolloBudget) -> bool:
     Mutates ``clean`` in place. Values already supplied by the source article are
     never overwritten -- a stated headcount is first-party and beats an estimate.
     """
+    company = clean.get("company") or ""
+
+    # The news path rarely carries a company website, so fall back to resolving
+    # one from the name. resolve_domain is deliberately strict and returns ""
+    # whenever the match is anything short of certain.
     domain = domain_from_website(clean.get("website", ""))
+    resolved = False
     if not domain:
-        return False
+        domain, why = resolve_domain(company)
+        if not domain:
+            print(f"  [apollo] {company}: no verified domain -- {why}")
+            return False
+        resolved = True
+
     if not budget.may_spend():
         return False
 
@@ -316,6 +328,21 @@ def enrich_clean(clean: dict, budget: ApolloBudget) -> bool:
     if not found:
         print(f"  [apollo] no match for {domain} (0 credits)")
         return False
+
+    # Second gate, after the spend: Apollo knows who actually owns this domain.
+    # If that is not the company the article was about, the resolution was wrong
+    # and nothing it returned may be written -- a wrong headcount on a row is the
+    # one failure this whole path exists to prevent.
+    apollo_name = found.get("apollo_name") or ""
+    if apollo_name and not names_match(apollo_name, company):
+        print(f"  [apollo] DISCARDED: {domain} belongs to {apollo_name!r}, not {company!r} "
+              f"(1 credit spent, nothing written)")
+        return False
+
+    if resolved:
+        # Verified by both gates, so it is safe to keep -- and a real website in
+        # the sheet is useful in its own right for outreach.
+        clean["website"] = f"https://{domain}"
 
     filled = []
     if clean.get("team_size") is None and found["team_size"] is not None:

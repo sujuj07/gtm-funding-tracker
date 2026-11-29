@@ -116,8 +116,17 @@ def _get(url: str, *, quiet_404: bool = False) -> str | None:
         if response.status_code == 200:
             return response.text
         if response.status_code == 403:
-            print(f"  [sec] 403 refused for {name}. SEC requires a User-Agent with a "
-                  f"contact email; set the SEC_CONTACT_EMAIL secret. Sent: {SEC_USER_AGENT!r}")
+            if not SEC_CONTACT_EMAIL:
+                print(f"  [sec] 403 refused for {name}. SEC requires a User-Agent with a "
+                      f"contact email; set the SEC_CONTACT_EMAIL secret. Sent: {SEC_USER_AGENT!r}")
+            else:
+                # A contact email IS configured, so this is not the missing-UA case.
+                # SEC also returns 403 for rate-limit breaches and for blocked
+                # clients; saying "set the secret" here sent us chasing a setting
+                # that was already correct.
+                print(f"  [sec] 403 refused for {name} despite a configured contact email. "
+                      f"SEC returns 403 for rate limiting and blocked clients as well as for "
+                      f"missing contact details. Body: {response.text[:120]!r}")
         elif response.status_code == 404:
             if not quiet_404:
                 print(f"  [sec] 404 not found: {name}")

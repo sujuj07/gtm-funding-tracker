@@ -101,8 +101,13 @@ check("undated event fails closed", not ok, why)
 ok, why = is_enrichment_candidate(base_row(team_size=7))
 check("headcount already stated by the source skips the spend", not ok and "stated" in why, why)
 
+# A missing website no longer blocks the gate: the domain is resolved from the
+# company name instead, under its own strict matching rules.
 ok, why = is_enrichment_candidate(base_row(website="N/A"))
-check("no usable domain skips the spend", not ok and "domain" in why, why)
+check("a missing website no longer blocks the gate", ok, why)
+
+ok, why = is_enrichment_candidate(base_row(company=""))
+check("a row with no company name cannot be resolved", not ok and "company name" in why, why)
 
 ok, why = is_enrichment_candidate(base_row(stage="Series C"))
 check("late stage is outside the prime window", not ok and "prime window" in why, why)
@@ -132,8 +137,12 @@ class FakeBudget(ApolloBudget):
 
 original_key = apollo_enrich.APOLLO_API_KEY
 original_enrich = apollo_enrich.enrich_domain
+original_resolve = apollo_enrich.resolve_domain
 try:
     apollo_enrich.APOLLO_API_KEY = "test-key"
+    # Stub resolution; its own rules are covered in tests/test_domain_resolve.py.
+    apollo_enrich.resolve_domain = lambda company: (
+        {"Cosmic Wire": "cosmicwire.com", "Mamori": "mamorilabs.com"}.get(company, "example.com"), "")
     apollo_enrich.enrich_domain = lambda domain: {
         "team_size": 18, "founded_year": 2021, "commercial_team": "none",
         "commercial_heads": 0, "apollo_name": "Example Inc", "linkedin_url": "",
@@ -158,6 +167,31 @@ try:
     filled = enrich_clean(spent_out, exhausted)
     check("exhausted budget blocks the call", not filled and spent_out["team_size"] is None)
 
+    # The post-spend gate: Apollo knows who owns the domain. If that is not the
+    # company the article was about, the resolution was wrong and nothing may be
+    # written -- this is the failure the whole precision design exists to stop.
+    apollo_enrich.enrich_domain = lambda domain: {
+        "team_size": 400, "founded_year": 2009, "commercial_team": "present",
+        "commercial_heads": 30, "apollo_name": "Mamori Labs", "linkedin_url": "",
+    }
+    wrong = base_row(company="Mamori", website="")
+    budget = FakeBudget(allowed=2)
+    filled = enrich_clean(wrong, budget)
+    check("a domain owned by a different company is discarded",
+          not filled and wrong["team_size"] is None and "commercial_team" not in wrong, str(wrong))
+    check("the discarded attempt still records the credit it cost", budget.spent == 1, str(budget.spent))
+
+    # A verified resolution writes the domain back, which is useful for outreach.
+    apollo_enrich.enrich_domain = lambda domain: {
+        "team_size": 18, "founded_year": 2021, "commercial_team": "none",
+        "commercial_heads": 0, "apollo_name": "Cosmic Wire Inc", "linkedin_url": "",
+    }
+    resolved_row = base_row(company="Cosmic Wire", website="")
+    enrich_clean(resolved_row, FakeBudget(allowed=2))
+    check("a verified resolution is written back to the row",
+          resolved_row["website"] == "https://cosmicwire.com" and resolved_row["team_size"] == 18,
+          str(resolved_row))
+
     # A miss still costs a call slot but no fields.
     apollo_enrich.enrich_domain = lambda domain: None
     missed = base_row()
@@ -167,6 +201,7 @@ try:
 finally:
     apollo_enrich.APOLLO_API_KEY = original_key
     apollo_enrich.enrich_domain = original_enrich
+    apollo_enrich.resolve_domain = original_resolve
 
 # No key configured means the gate refuses before any network call.
 apollo_enrich.APOLLO_API_KEY = ""
