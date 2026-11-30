@@ -1548,11 +1548,50 @@ def webhook_get_review_queue() -> list[list[Any]]:
     return data["rows"]
 
 
+# Columns I and J of the funding sheet, zero-indexed.
+SCORE_COLUMN = 8
+REASON_COLUMN = 9
+
+
+def _require_scores(stream: str, rows: list[list[Any]]) -> list[list[Any]]:
+    """Refuse to post a funding row with no score, loudly.
+
+    Dozens of rows reached the sheet with columns I and J empty, and because the
+    Apps Script merge is last-non-empty-wins, a blank score has nothing to
+    overwrite it: once a row lands blank it stays blank, and any later update
+    refreshes its timestamp while leaving the gap. The rows then vanish from
+    every sort, which is how a Bengaluru robotics company with five employees
+    and no commercial team sat unranked for a week.
+
+    The cause was an enrichment path that re-posted existing rows without
+    scoring them. Rather than trust that every present and future writer
+    remembers to score, this refuses the row at the door. A dropped row is
+    visible in the log and recoverable on the next run; a silently blank one is
+    neither.
+    """
+    if stream != "funding":
+        return rows
+    kept, dropped = [], []
+    for row in rows:
+        score = row[SCORE_COLUMN] if len(row) > SCORE_COLUMN else None
+        reason = row[REASON_COLUMN] if len(row) > REASON_COLUMN else None
+        if score in (None, "") or reason in (None, ""):
+            dropped.append(row[1] if len(row) > 1 else "<no company>")
+            continue
+        kept.append(row)
+    if dropped:
+        print(f"[error] refusing {len(dropped)} unscored funding row(s); every writer must set "
+              f"columns I and J: {', '.join(str(d) for d in dropped[:8])}"
+              + (" ..." if len(dropped) > 8 else ""))
+    return kept
+
+
 def post_rows(
     stream: str, rows: list[list[Any]], processed_sources: list[str] | None = None, *,
     allow_reprocessed_sources: bool = False, review_rows: list[list[Any]] | None = None,
 ) -> dict | None:
     review_rows = review_rows or []
+    rows = _require_scores(stream, rows)
     if not rows and not processed_sources and not review_rows:
         return {"ok": True, "appended": 0, "updated": 0, "reviewAppended": 0, "reviewUpdated": 0, "skipped": 0}
     try:
