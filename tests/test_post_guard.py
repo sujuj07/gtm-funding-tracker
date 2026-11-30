@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from tracker_common import _require_scores
+from row_guard import require_scores as _require_scores
 
 PASSED, FAILED = [], []
 
