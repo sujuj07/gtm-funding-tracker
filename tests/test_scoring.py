@@ -101,12 +101,65 @@ def test_best_case_outranks_everything_tested():
 
 
 def test_tier_boundaries():
-    assert tier_for(16) == "A"
-    assert tier_for(15) == "B"
-    assert tier_for(12) == "B"
-    assert tier_for(11) == "C"
-    assert tier_for(8) == "C"
-    assert tier_for(7) == "D"
+    """Rescaled when fit scoring landed: totals now carry up to 16 fit points on
+    top of opportunity, so the old 16/12/8 bounds would have made tier A the
+    default rather than the exception."""
+    assert tier_for(28) == "A"
+    assert tier_for(27) == "B"
+    assert tier_for(20) == "B"
+    assert tier_for(19) == "C"
+    assert tier_for(12) == "C"
+    assert tier_for(11) == "D"
+
+
+def test_fit_lifts_a_thin_team_in_a_credible_sector_to_tier_a():
+    """Cosine Robots: Bengaluru, robotics, five people, no commercial staff.
+
+    The row that exposed the gap. Under opportunity-only scoring it ranked below
+    a Delaware shell; it must now top the sheet."""
+    from scoring import score_clean_row
+    score, why = score_clean_row({
+        "company": "Cosine Robots", "stage": "Unknown", "amount_usd": None,
+        "event_date": "2026-11-24", "is_b2b": True, "event_type": "Funding round",
+        "sector": "Robotics hardware",
+        "one_liner": "Scalable actuator technology for manufacturing robotics",
+        "hq_city": "Bengaluru", "hq_country": "India",
+        "team_size": 5, "founded_year": 2023, "commercial_team": "none",
+    })
+    assert why.startswith("[A]"), why
+    assert "ROBOTICS(+8)" in why and "INDIA(+8)" in why, why
+
+
+def test_a_weak_sector_fit_demotes_an_otherwise_strong_round():
+    """nextesy: a $10M Zurich seed round. Good opportunity, little standing to
+    write from, so it must rank below a robotics company that raised less."""
+    from scoring import score_clean_row
+    nextesy, _ = score_clean_row({
+        "company": "nextesy", "stage": "Seed", "amount_usd": 10_000_000,
+        "event_date": "2026-11-27", "is_b2b": True, "event_type": "Funding round",
+        "sector": "AI business administration",
+        "one_liner": "AI startup automating business administration",
+        "hq_city": "Zurich", "hq_country": "Switzerland",
+    })
+    korben, _ = score_clean_row({
+        "company": "Korben", "stage": "Seed", "amount_usd": None,
+        "event_date": "2026-11-27", "is_b2b": True, "event_type": "Funding round",
+        "sector": "Robotics software and AI",
+        "one_liner": "AI platform for service robots",
+        "hq_city": "Paris", "hq_country": "France",
+    })
+    assert korben > nextesy, f"korben {korben} vs nextesy {nextesy}"
+
+
+def test_fit_cannot_rescue_a_non_funding_event():
+    """A hiring note from an Indian robotics company is still not a funding
+    event, and 16 fit points must not turn it into a target."""
+    from scoring import score_clean_row
+    score, why = score_clean_row({
+        "company": "Some Robotics Co", "event_type": "Acquisition",
+        "sector": "Robotics", "hq_city": "Bengaluru", "hq_country": "India",
+    })
+    assert score == 0 and "NOT-A-FUNDING-EVENT" in why, why
 
 
 if __name__ == "__main__":

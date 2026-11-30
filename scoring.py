@@ -23,6 +23,7 @@ stage alone.
 """
 from __future__ import annotations
 
+from fit_scoring import fit_from_clean
 from datetime import datetime, timezone
 
 # Stage -> points. The "prime window" is after a company has money and customers
@@ -51,7 +52,9 @@ MEDIUM_TEAM = 50
 LARGE_TEAM = 200
 NEW_COMPANY_YEARS = 3
 
-TIER_BOUNDS = ((16, "A"), (12, "B"), (8, "C"))
+# Rescaled when fit scoring was added. Opportunity alone tops out near 33 and
+# fit adds up to 16, so the old 16/12/8 bounds would have made tier A routine.
+TIER_BOUNDS = ((28, "A"), (20, "B"), (12, "C"))
 
 # Acquisitions, exec changes and the like are not outreach targets. A newly
 # incorporated company IS kept, because "is this a new company" is a signal worth
@@ -234,4 +237,19 @@ def score_clean_row(clean: dict, fallback_date: str = "") -> tuple[int, str]:
         named_contacts=len(clean.get("founders") or []),
         commercial_team=clean.get("commercial_team") or "unknown",
     )
-    return score, f"[{tier}] {why}" if why else f"[{tier}]"
+
+    # A non-funding event is not a target whoever it is, so fit cannot rescue it.
+    if why == "NOT-A-FUNDING-EVENT":
+        return score, f"[{tier}] {why}"
+
+    # Opportunity says the company may need someone. Fit says whether this sender
+    # has any standing to write to them. A row scoring well on one and nothing on
+    # the other is not a good target, and before this the model could only see
+    # the first half.
+    fit, fit_tags = fit_from_clean(clean)
+    total = score + fit
+    tier = tier_for(total)
+    parts = [f"FIT {fit}/16", *fit_tags]
+    if why:
+        parts.append(why)
+    return total, f"[{tier}] " + " · ".join(parts)
