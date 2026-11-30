@@ -10,6 +10,7 @@ from tracker_common import (
     published_timestamp, webhook_get, excluded_nft_or_meme,
 )
 from apollo_enrich import APOLLO_API_KEY, ApolloBudget, enrich_clean, is_enrichment_candidate
+from entity_filter import should_reject
 from scoring import score_clean_row
 from sec_form_d import fetch_form_d_rows
 from validate import is_usable, validate_extraction
@@ -285,6 +286,15 @@ def main():
             if problems:
                 for problem in problems:
                     print(f"  ! {problem}")
+
+            # Funds, SPVs and holding entities are not employers. They score
+            # well on signals meant for operating companies -- newly formed,
+            # named signatories, fresh filing -- so they must be dropped before
+            # scoring ever sees them, not ranked low afterwards.
+            rejected, why_rejected = should_reject(clean)
+            if rejected:
+                print(f"  - rejected: {clean['company']} ({why_rejected})")
+                continue
 
             ev_type = clean["event_type"]
             date = clean["event_date"] or event_date

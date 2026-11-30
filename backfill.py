@@ -16,6 +16,7 @@ from tracker_common import (
     excluded_nft_or_meme,
 )
 from scoring import score_clean_row
+from entity_filter import should_reject
 from validate import is_usable, validate_extraction
 from backfill_state import advance_window, choose_window, end_exclusive_today, leave_window_pending
 
@@ -199,6 +200,11 @@ def main():
                     continue
                 for problem in problems:
                     print(f"  ! {problem}")
+
+                rejected, why_rejected = should_reject(clean)
+                if rejected:
+                    print(f"  - rejected: {clean['company']} ({why_rejected})")
+                    continue
 
                 event_type = clean["event_type"]
                 event_date = clean["event_date"] or date
